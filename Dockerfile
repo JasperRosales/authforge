@@ -1,5 +1,5 @@
 # Build stage
-FROM rust:1.85-slim AS builder
+FROM rust:1-slim AS builder
 WORKDIR /build
 # Cache dependencies
 COPY Cargo.toml Cargo.lock ./
