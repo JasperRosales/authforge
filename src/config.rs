@@ -17,7 +17,10 @@ impl Config {
         Self {
             database_url: env_req("DATABASE_URL"),
             host: std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into()),
-            port: env_req("PORT").parse().expect("PORT must be a number"),
+            port: std::env::var("PORT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(8080),
             jwt_secret: env_req("JWT_SECRET"),
             jwt_issuer: std::env::var("JWT_ISSUER").unwrap_or_else(|_| "authforge".into()),
             access_token_ttl_secs: std::env::var("ACCESS_TOKEN_TTL_SECS")
