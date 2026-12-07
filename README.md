@@ -8,15 +8,14 @@ reset.
 
 ## Table of Contents
 
-- [Features](#features)
-- [Quick start](#quick-start)
-- [Integrating an app](#integrating-an-app)
-- [Endpoints](#endpoints)
-- [Security](#security)
-- [Current limitations (v1)](#current-limitations-v1)
-- [Project layout](#project-layout)
-- [Documentation](#documentation)
-- [License](#license)
+| Doc                                            | Contents                                    |
+|------------------------------------------------|---------------------------------------------|
+| [Getting started](docs/getting-started.md)     | Prerequisites, local setup, first run       |
+| [Configuration](docs/configuration.md)         | Every environment variable + prod checklist |
+| [API reference](docs/api-reference.md)         | All endpoints, payloads, error codes        |
+| [Integration guide](docs/integration-guide.md) | Client-side flows, token refresh patterns   |
+| [Security](docs/security.md)                   | Hashing, token design, tenancy, gaps        |
+| [Architecture](docs/architecture.md)           | Module map, data model, invariants          |
 
 ## Features
 
@@ -151,17 +150,6 @@ migrations/001_init.sql
 
 Deeper dive: **[docs/architecture.md](docs/architecture.md)**
 
-## Documentation
-
-| Doc                                            | Contents                                    |
-|------------------------------------------------|---------------------------------------------|
-| [Getting started](docs/getting-started.md)     | Prerequisites, local setup, first run       |
-| [Configuration](docs/configuration.md)         | Every environment variable + prod checklist |
-| [API reference](docs/api-reference.md)         | All endpoints, payloads, error codes        |
-| [Integration guide](docs/integration-guide.md) | Client-side flows, token refresh patterns   |
-| [Security](docs/security.md)                   | Hashing, token design, tenancy, gaps        |
-| [Architecture](docs/architecture.md)           | Module map, data model, invariants          |
-
 ## License
 
-TBD — add a `LICENSE` before public release.
+MIT — see [LICENSE](LICENSE).
