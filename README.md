@@ -1,154 +1,98 @@
 # AuthForge
 
-Authentication-as-a-Service backend written in **Rust** (axum + sqlx +
-PostgreSQL). Other applications register with AuthForge, receive an app
-ID/secret, and get a complete email+password auth system: signup, login, JWT
-access tokens, rotating refresh tokens, email verification, and password
-reset.
+Accounts and sign-in for your applications, as one small **Rust** service on top of
+**PostgreSQL**. Each app you register gets its own users, with signup, login, sessions,
+email verification and password reset.
 
-## Table of Contents
+| Doc                                            | Contents                                       |
+|------------------------------------------------|------------------------------------------------|
+| [Getting started](docs/getting-started.md)     | Run it locally and register your first app     |
+| [Integration guide](docs/integration-guide.md) | Connect your app, with code                    |
+| [API reference](docs/api-reference.md)         | Every endpoint, body and error code            |
+| [Configuration](docs/configuration.md)         | Every setting, and a checklist for production  |
+| [Security](docs/security.md)                   | What it protects against, and what it doesn't  |
+| [Architecture](docs/architecture.md)           | How the code is organised, and why             |
+| [Upgrading](docs/upgrading.md)                 | From 0.1 to 0.2                                |
 
-| Doc                                            | Contents                                    |
-|------------------------------------------------|---------------------------------------------|
-| [Getting started](docs/getting-started.md)     | Prerequisites, local setup, first run       |
-| [Configuration](docs/configuration.md)         | Every environment variable + prod checklist |
-| [API reference](docs/api-reference.md)         | All endpoints, payloads, error codes        |
-| [Integration guide](docs/integration-guide.md) | Client-side flows, token refresh patterns   |
-| [Security](docs/security.md)                   | Hashing, token design, tenancy, gaps        |
-| [Architecture](docs/architecture.md)           | Module map, data model, invariants          |
+## What you get
 
-## Features
-
-- **Multi-tenant by design** — each registered app gets an isolated user pool;
-  tokens are audience-bound to the app (`aud` claim).
-- **JWT access tokens** (HS256, 15 min default) + **rotating refresh tokens**
-  (30 days, single-use) with **reuse detection** that revokes the whole token
-  family.
-- **Email verification** and **password reset** flows with hashed, single-use
-  tokens; reset signs the user out everywhere.
-- **Argon2id** password hashing, SHA-256-hashed refresh/app-secret storage,
-  constant-time secret comparison.
-- Zero-enumeration `forgot-password`, timing-flattened login.
-- Auto-migrating: a fresh database self-initializes on startup.
+- **Separate users per app.** The same address can have an account in two apps, and a
+  token from one is refused by the other.
+- **Access tokens your app can check by itself.** ES256 JWTs with published keys
+  (`/.well-known/jwks.json`). Holding the public key lets you check tokens, not make them.
+- **Refresh tokens that work once.** Using a copied one ends the session, even when both
+  copies arrive at the same moment.
+- **Signing out that works at once**, for one device or all of them.
+- **Real emails** through your own mail server, with ready-made pages for the links, or
+  pages of your own.
+- **Limits on guessing** passwords, shared by all instances.
+- **User management** for your backend: find, disable and delete users.
+- **Made for production:** structured logs with an audit trail, health and readiness
+  checks, clean shutdown, automatic migrations.
 
 ## Quick start
 
+You need Rust 1.85+ and a PostgreSQL 14+ database.
+
 ```sh
-# 1. Create a Postgres DB (e.g. a Neon project)
-neonctl projects create --name authforge
-# copy the pooled connection string into DATABASE_URL
-
-# 2. Configure (migrations apply automatically on startup)
-cp .env.example .env   # set DATABASE_URL and a long random JWT_SECRET
-
-# 3. Run
-cargo run
+cp .env.example .env    # set DATABASE_URL, JWT_SECRET and ADMIN_API_KEY
+cargo run --release
 ```
 
-Full instructions: **[docs/getting-started.md](docs/getting-started.md)** ·
-all env vars: **[docs/configuration.md](docs/configuration.md)**
+Register an app. The secret is shown this one time:
 
-## Integrating an app
-
-**1. Register your app** (one-time; returns the secret exactly once — only its
-SHA-256 hash is stored):
-
-```
-POST /v1/apps
-{ "name": "Todo App", "owner_email": "dev@todo.example" }
-
-201 → { "app_id": "...", "app_secret": "...", "name": "Todo App" }
+```sh
+curl -X POST http://localhost:8080/v1/apps \
+  -H "X-Admin-Key: $ADMIN_API_KEY" -H "Content-Type: application/json" \
+  -d '{"name": "Todo App", "owner_email": "dev@example.com"}'
+# {"app_id":"…","name":"Todo App","app_secret":"af_live_…"}
 ```
 
-**2. Call auth endpoints with your credentials in headers:**
+Sign a user up, from your app's server:
 
+```sh
+curl -X POST http://localhost:8080/v1/auth/signup \
+  -H "X-App-Id: $APP_ID" -H "X-App-Secret: $APP_SECRET" -H "Content-Type: application/json" \
+  -d '{"email": "ana@example.com", "password": "tall ships sail west"}'
 ```
-X-App-Id: <app_id>
-X-App-Secret: <app_secret>
-```
 
-Each app has its own isolated user pool — the same email can sign up under
-different apps independently.
-
-Client-side walkthrough: **[docs/integration-guide.md](docs/integration-guide.md)**
+The [integration guide](docs/integration-guide.md) continues from here.
 
 ## Endpoints
 
-| Method | Path                       | Auth headers | Body / Query                           |
-|--------|----------------------------|--------------|----------------------------------------|
-| POST   | `/v1/apps`                 | –            | `{name, owner_email}`                  |
-| POST   | `/v1/apps/rotate-secret`   | app          | –                                      |
-| POST   | `/v1/auth/signup`          | app          | `{email, password}`                    |
-| POST   | `/v1/auth/login`           | app          | `{email, password}`                    |
-| POST   | `/v1/auth/refresh`         | app          | `{refresh_token}`                      |
-| POST   | `/v1/auth/logout`          | app          | `{refresh_token}`                      |
-| POST   | `/v1/auth/logout-all`      | app + Bearer | –                                      |
-| GET    | `/v1/auth/me`              | Bearer       | –                                      |
-| GET    | `/v1/auth/verify-email`    | –            | `?token=...` (from verification link)  |
-| POST   | `/v1/auth/forgot-password` | app          | `{email}`                              |
-| POST   | `/v1/auth/reset-password`  | –            | `{token, new_password}`                |
+| Method and path                                 | Credentials | Purpose                                     |
+|-------------------------------------------------|-------------|---------------------------------------------|
+| `POST` `GET` `/v1/apps`                         | admin       | Register an app, list apps                  |
+| `PATCH` `DELETE` `/v1/apps/{id}`                | admin       | Change or delete an app                     |
+| `POST /v1/apps/{id}/rotate-secret`              | admin       | New secret for an app that lost its own     |
+| `POST /v1/apps/rotate-secret`                   | app         | An app renews its own secret                |
+| `POST /v1/signing-keys/rotate`                  | admin       | Sign tokens with a new key                  |
+| `POST /v1/auth/signup` `login` `refresh` `logout` | app       | The life of a session                       |
+| `POST /v1/auth/forgot-password`                 | app         | Email a reset link                          |
+| `POST /v1/auth/verify-email` `reset-password`   | link token  | For pages of your own                       |
+| `GET` `DELETE` `/v1/auth/me`                    | user        | Read or delete the own account              |
+| `POST /v1/auth/change-password` `resend-verification` `logout-all` | user | The own account          |
+| `GET /v1/auth/sessions`, `DELETE …/{id}`        | user        | Signed-in devices                           |
+| `GET /v1/users`, `GET` `PATCH` `DELETE` `…/{id}` | app        | An app's users                              |
+| `GET /.well-known/jwks.json`                    | –           | Public keys                                 |
+| `GET /health`, `GET /ready`                     | –           | Alive; able to reach the database           |
 
-`signup`/`login` return:
+Credentials: **admin** is `X-Admin-Key`, **app** is `X-App-Id` with `X-App-Secret`, **user**
+is `Authorization: Bearer <access token>`.
 
-```json
-{
-  "user": { "id": "...", "email": "...", "email_verified": false, "created_at": "..." },
-  "access_token": "<JWT, 15 min default>",
-  "access_token_expires_at": 1796646350,
-  "refresh_token": "<opaque, 30 days, single-use, rotated on refresh>",
-  "token_type": "Bearer"
-}
+## Not included
+
+Sign-in with Google and the like, two-factor authentication, and changing an email address.
+AuthForge is not an OAuth or OpenID provider: apps talk to it through the API above.
+
+## Development
+
+```sh
+# Each test creates its own database on this server
+DATABASE_URL=postgres://postgres@localhost/postgres cargo test
+cargo clippy --all-targets -- -D warnings
+cargo audit
 ```
-
-Consuming apps authenticate their own API requests with
-`Authorization: Bearer <access_token>` and refresh when it expires (401 with
-`code: "token_expired"`).
-
-Full request/response details: **[docs/api-reference.md](docs/api-reference.md)**
-
-## Security
-
-- Passwords hashed with **Argon2id**.
-- Refresh tokens and verification tokens are stored **hashed (SHA-256)**; the
-  raw value exists only at issue time.
-- Refresh tokens are **single-use with rotation**; reusing a revoked token
-  revokes the user's entire token family (reuse detection).
-- Password reset revokes all sessions ("logout everywhere").
-- `forgot-password` always returns 200 (no user enumeration); login runs a
-  dummy hash verification for unknown users to flatten timing.
-- App secrets are compared in constant time.
-- Access-token claims: `sub` (user id), `aud` (app id), `iss`, `exp`, `iat`,
-  HS256-signed with `JWT_SECRET`. JWKS/RS256 is a natural next step.
-
-Details & threat model: **[docs/security.md](docs/security.md)**
-
-## Current limitations (v1)
-
-- Verification/reset links are **logged**, not emailed — wire `deliver` in
-  `routes/auth.rs` and `routes/account.rs` to SMTP or an email API.
-- `POST /v1/apps` is open bootstrap; put it behind an admin credential in prod.
-- No rate limiting yet (tower middleware slot is ready for it).
-
-## Project layout
-
-```
-src/
-  main.rs           startup, pool, migrations
-  config.rs         env config
-  router.rs         route table
-  state.rs          shared AppState
-  error.rs          AppError → JSON problem responses
-  crypto.rs         Argon2id, token generation/hashing
-  tokens.rs         JWT issue/verify
-  extractors.rs     CurrentApp (app authn), AuthedUser (Bearer authn)
-  routes/
-    apps.rs         app registration & secret rotation
-    auth.rs         signup/login/refresh
-    account.rs      me, verify-email, forgot/reset password, logout
-migrations/001_init.sql
-```
-
-Deeper dive: **[docs/architecture.md](docs/architecture.md)**
 
 ## License
 
