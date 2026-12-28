@@ -1,35 +1,62 @@
 # Configuration
 
-AuthForge is configured entirely through environment variables. A `.env` file
-in the project root is loaded automatically at startup (via `dotenvy`).
+Settings are environment variables. A `.env` file in the working directory is read too.
+If something is missing or wrong, the server lists every problem and doesn't start.
 
-## Variables
+## Required
 
-| Variable                 | Required | Default                 | Description |
-|--------------------------|----------|-------------------------|-------------|
-| `DATABASE_URL`           | ✅ yes   | –                       | Postgres connection string. Include `?sslmode=require` for managed databases. |
-| `JWT_SECRET`             | ✅ yes   | –                       | HMAC key for access-token signing (HS256). Use ≥ 32 random chars. Rotating it invalidates all outstanding access tokens. |
-| `HOST`                   | no       | `127.0.0.1`             | Bind address. Use `0.0.0.0` in containers/PaaS. |
-| `PORT`                   | no       | `8080`                  | Listen port. |
-| `JWT_ISSUER`             | no       | `authforge`             | `iss` claim on access tokens. |
-| `ACCESS_TOKEN_TTL_SECS`  | no       | `900` (15 min)          | Access-token lifetime. |
-| `REFRESH_TOKEN_TTL_DAYS` | no       | `30`                    | Refresh-token lifetime. Refresh tokens are single-use and rotate on every refresh. |
-| `APP_BASE_URL`           | no       | `http://localhost:8080` | Base URL used when building verification / password-reset links. Set to your public URL in production. |
-| `RUST_LOG`               | no       | –                       | tracing filter, e.g. `authforge=info,tower_http=info`. |
+| Variable       | Description |
+|----------------|-------------|
+| `DATABASE_URL` | PostgreSQL address. Add `?sslmode=require` for a managed database. |
+| `JWT_SECRET`   | At least 32 random characters. Encrypts the token signing keys stored in the database. Changing it replaces the keys: current access tokens stop working, and clients refresh and carry on. |
 
-## Production checklist
+## Recommended
 
-- [ ] `JWT_SECRET` is a long random value, stored as a platform secret (never
-      committed).
-- [ ] `DATABASE_URL` points at a pooled connection string with `sslmode=require`.
-- [ ] `APP_BASE_URL` is the public HTTPS URL of the service (links in
-      verification / reset emails are built from it).
-- [ ] `POST /v1/apps` is protected — it is currently an open bootstrap endpoint;
-      place an authenticating proxy in front of it or restrict network access.
-- [ ] Wire real email delivery for verification / reset links (they are logged
-      today — see [Security](security.md)).
+| Variable        | Default                 | Description |
+|-----------------|-------------------------|-------------|
+| `ADMIN_API_KEY` | –                       | At least 32 characters, sent as `X-Admin-Key` to manage apps. While it isn't set, nobody can register or change apps; the ones that exist keep working. |
+| `APP_BASE_URL`  | `http://localhost:8080` | Public address of this service. Links in emails start with it. |
 
-## Related
+## Email
 
-- [Getting Started](getting-started.md)
-- [API Reference](api-reference.md)
+Set **one** provider, and the sender. Without either, no email is sent: addresses can't be
+verified, and forgotten passwords can't be reset.
+
+| Variable          | Description |
+|-------------------|-------------|
+| `EMAIL_FROM`      | The sender, such as `My App <no-reply@example.com>`. |
+| `RESEND_API_KEY`  | Sends through [Resend](https://resend.com) over HTTPS. Choose this where outgoing mail ports are blocked, as many free hosting plans do. |
+| `SMTP_URL`        | Sends through any mail server: `smtps://user:password@host` or `smtp://user:password@host:587?tls=required`. Escape special characters in the password (`@` is `%40`). |
+| `EMAIL_LOG_LINKS` | `true` writes the links to the log when no provider is set. Development only: anyone who reads such a link can take over the account. |
+
+Messages are tried up to four times within a minute. They wait in memory, so a crash loses
+those still waiting; users can ask for another.
+
+## Optional
+
+| Variable                   | Default     | Description |
+|----------------------------|-------------|-------------|
+| `HOST`                     | `127.0.0.1` | Address to listen on. Use `0.0.0.0` on a hosting platform. |
+| `PORT`                     | `8080`      | Port to listen on. |
+| `JWT_ISSUER`               | `authforge` | The `iss` claim of access tokens. |
+| `ACCESS_TOKEN_TTL_SECS`    | `900`       | How long an access token works, 60–86400. |
+| `REFRESH_TOKEN_TTL_DAYS`   | `30`        | How long a user can stay away before having to sign in again, 1–365. |
+| `PASSWORD_MIN_LENGTH`      | `8`         | 8–64. Easily guessed passwords are refused at any length. |
+| `DATABASE_MAX_CONNECTIONS` | `10`        | Per instance. |
+| `RUST_LOG`                 | `info,sqlx=warn` | [Log filter](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html). Keep `audit=info` for the audit trail. |
+| `LOG_FORMAT`               | –           | `json` for one JSON object per line. |
+
+## Before going live
+
+- [ ] `JWT_SECRET` and `ADMIN_API_KEY` are different random values, stored as secrets of the
+      platform.
+- [ ] The service is only reachable over **HTTPS**, through your platform or a reverse proxy.
+      AuthForge itself speaks plain HTTP.
+- [ ] `APP_BASE_URL` is that HTTPS address.
+- [ ] An email provider is set, `EMAIL_LOG_LINKS` isn't, and a test signup got its email.
+- [ ] The database has backups. It holds everything there is to lose.
+- [ ] The platform checks `/health`. Use `/ready` to also check the database; a frequent
+      check keeps a serverless database such as Neon from going to sleep.
+- [ ] Your apps send `X-End-User-IP`, so that one attacker trying many accounts is noticed.
+      See the [integration guide](integration-guide.md#4-tell-authforge-who-is-asking).
+- [ ] The proxy limits requests per address. AuthForge limits guessing, not floods.

@@ -1,87 +1,73 @@
 # Architecture
 
-AuthForge is a single Rust binary exposing a multi-tenant
-Authentication-as-a-Service HTTP API. It is intentionally small: axum for
-routing, sqlx against PostgreSQL, no external services.
-
-## High-level flow
+One Rust program and one PostgreSQL database. There is no cache, queue or other service, and
+nothing is kept in memory that another instance would need, so you can run several.
 
 ```
-                ┌──────────────────────────────────────────┐
- Client app ───▶│                AuthForge                 │
- (X-App-Id /    │  axum router ─▶ extractors ─▶ handlers   │──▶ PostgreSQL
-  Bearer JWT)   │                    │            │        │    (apps, users,
-                │              JWT verify    Argon2id /    │     refresh_tokens,
-                │              (HS256)      token hashing  │     verify/reset)
-                └──────────────────────────────────────────┘
+ app server ──▶ router ──▶ extractors ──▶ handlers ──▶ PostgreSQL
+                id, log,   who is it?     sessions,
+                limits                    limits, tokens ──▶ email provider
 ```
 
-## Request authentication
-
-Two extractors enforce the two credential planes (`src/extractors.rs`):
-
-| Extractor    | Consumes                                | Resolves                                                    |
-|--------------|-----------------------------------------|-------------------------------------------------------------|
-| `CurrentApp` | `X-App-Id` + `X-App-Secret` headers     | The app row (constant-time secret check)                    |
-| `AuthedUser` | `Authorization: Bearer <access_token>`  | The user row (JWT verify: signature, `exp`, `aud`, `iss`)   |
-
-## Module map
+## Modules
 
 ```
 src/
-  main.rs           startup: load config, connect pool, run migrations, serve
-  config.rs         env config (Config::from_env)
-  router.rs         route table + /health
-  state.rs          shared AppState (pool, config, verifiers)
-  error.rs          AppError → JSON error envelope
-  crypto.rs         Argon2id hashing/verify, random tokens, SHA-256 token hashing
-  tokens.rs         JWT issue/verify (HS256)
-  extractors.rs     CurrentApp (app authn), AuthedUser (Bearer authn)
-  models.rs         shared row/response models
-  models_tokens.rs  token models
+  main.rs         start and stop
+  config.rs       settings from the environment, checked together
+  router.rs       routes; request id, time limit, log line and headers around each request
+  extractors.rs   Admin, CurrentApp, AuthedUser: who is making the request
+  sessions.rs     starting, refreshing and ending sessions
+  tokens.rs       signing keys, access tokens, JWKS
+  crypto.rs       passwords, random tokens, encryption of the signing keys
+  limits.rs       attempt counters
+  email.rs        messages and their delivery
+  validate.rs     addresses, names, HTML escaping
+  state.rs        what handlers share; clearing out expired rows
+  error.rs        AppError, and how it looks to callers
   routes/
-    apps.rs         POST /v1/apps, POST /v1/apps/rotate-secret
-    auth.rs         signup, login, refresh
-    account.rs      me, verify-email, forgot/reset password, logout(s)
-migrations/
-  001_init.sql      schema: apps, users, refresh_tokens, verify/reset tokens
+    auth.rs       signup, login, refresh, logout
+    account.rs    the user's own account; verification and reset
+    users.rs      an app's users
+    apps.rs       apps and signing keys
+    pages.rs      the pages that emails link to
+migrations/       applied at startup, in order
+tests/api.rs      end-to-end tests on a real database
 ```
 
-## Data model (simplified)
+## Tables
 
-```
-apps              users                          refresh_tokens
-────              ─────                          ──────────────
-id            ▶   app_id                         user_id
-name              email (unique per app)         app_id
-secret_hash       password_hash                  token_hash (SHA-256)
-owner_email       email_verified                 expires_at / revoked_at
-                  timestamps / soft delete       created_at
-```
+| Table                 | One row for each |
+|-----------------------|------------------|
+| `apps`                | registered app |
+| `users`               | account; an address is unique within its app |
+| `sessions`            | signed-in device |
+| `refresh_tokens`      | refresh token ever issued in a session, until it would have expired |
+| `verification_tokens` | link sent by email |
+| `signing_keys`        | signing key: one active, others retired |
+| `rate_limits`         | attempt counter; its key is a hash |
 
-- `apps` — tenant root; secret stored only as SHA-256.
-- `users` — scoped to `app_id`; soft-delete columns preserved.
-- `refresh_tokens` — hashed and single-use; reuse of a revoked token revokes
-  every token for that user (family-wide defense against theft).
+## Decisions worth knowing
 
-## Key invariants
+- **What must happen once is one SQL statement.** Using up a refresh token, a link or an
+  attempt is an `UPDATE … WHERE not used yet`. Postgres makes parallel attempts wait for each
+  other, so no code has to. The tests try each of these many times at once.
+- **The session decides, not the token.** `AuthedUser` checks the token, then looks the
+  session up. That one query also covers disabled users and deleted apps.
+- **A password change updates the user first and then ends the sessions**, in one
+  transaction. Starting a session checks that the password is still the same. So no session
+  started with the old password can survive.
+- **Queries name their columns.** Postgres rejects a prepared `SELECT *` after a migration
+  adds a column, which would break the running instances during every deploy.
+- **Password hashing has its own queue,** with one slot per CPU core. After ten seconds in
+  the queue, the answer is `503`.
+- **Clean-up happens when someone signs in,** once an hour at most. A timer would keep a
+  serverless database awake.
+- **Keys are read again every five minutes,** when they are used. That is how instances
+  notice a rotation; retired keys stay published long enough for all of them.
 
-1. Migrations run automatically at startup (`sqlx::migrate!`), so a fresh
-   database self-initializes.
-2. No raw refresh/verify/reset tokens or app secrets are ever persisted.
-3. An access token never crosses tenants: the `aud` claim must equal the
-   authenticating app.
-4. Verification and reset links are built from `APP_BASE_URL`.
+## Changing the schema
 
-## Extending
-
-- **Email delivery**: implement the `deliver` hook used in
-  `routes/auth.rs` / `routes/account.rs` (SMTP or an email API).
-- **Rate limiting**: add `tower` middleware in `router.rs` (slot prepared).
-- **Admin gating for app registration**: wrap `POST /v1/apps` behind an
-  authenticating proxy or add an admin extractor.
-
-## Related
-
-- [Security](security.md)
-- [API Reference](api-reference.md)
+Add a file to `migrations/`; never edit one that has been released. Old instances keep running
+during a deploy, so add columns as nullable or with a default, and remove a column only one
+release after the last code that used it.

@@ -1,0 +1,4 @@
+# For `cargo audit`. Both crates are only in Cargo.lock because sqlx can also talk to
+# MySQL and SQLite. Neither is compiled into AuthForge: `cargo tree -i rsa` is empty.
+[advisories]
+ignore = ["RUSTSEC-2023-0071", "RUSTSEC-2026-0459"]

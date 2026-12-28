@@ -1,80 +1,61 @@
-# Getting Started
+# Getting started
 
-Quick-start guide for running AuthForge locally and in production.
+## You need
 
-## Prerequisites
-
-- **Rust** 1.85+ (`rustup` recommended)
-- **PostgreSQL** 14+ (local, Neon, Supabase, or any managed Postgres)
+- **Rust** 1.85 or newer
+- **PostgreSQL** 14 or newer: local, Neon, Supabase or any other
 
 ## 1. Get the code
 
 ```sh
 git clone https://github.com/JasperRosales/authforge.git
 cd authforge
-```
-
-## 2. Create a database
-
-Any Postgres instance works. Migrations (`migrations/001_init.sql`) are applied
-**automatically on startup** via `sqlx::migrate!`.
-
-Example with Neon:
-
-```sh
-neonctl projects create --name authforge
-# copy the pooled connection string for the next step
-```
-
-## 3. Configure
-
-```sh
 cp .env.example .env
 ```
 
-Edit `.env` and set the two required values:
+## 2. Fill in `.env`
 
-| Variable       | Required | Notes                                                 |
-|----------------|----------|-------------------------------------------------------|
-| `DATABASE_URL` | yes      | e.g. `postgresql://user:pass@host/db?sslmode=require` |
-| `JWT_SECRET`   | yes      | Long random string, ≥ 32 chars                        |
+| Variable        | Value                                                                  |
+|-----------------|------------------------------------------------------------------------|
+| `DATABASE_URL`  | For example `postgresql://user:pass@host/db?sslmode=require`           |
+| `JWT_SECRET`    | A random value: `openssl rand -base64 48`                              |
+| `ADMIN_API_KEY` | Another random value, made the same way. You need it to register apps. |
 
-All other variables have sensible defaults — see
-[Configuration](configuration.md) for the full list.
+The example also sets `EMAIL_LOG_LINKS=true`, so links that would be emailed appear in the
+log. That is for development only.
 
-Generate a strong secret:
-
-```sh
-openssl rand -base64 48
-```
-
-## 4. Run
+## 3. Run
 
 ```sh
-cargo run
+cargo run --release
+curl http://localhost:8080/ready    # ok
 ```
 
-The server listens on `http://127.0.0.1:8080` by default. Verify it is up:
+The tables are created on the first start. If a setting is wrong, the server says which
+and stops.
 
-```sh
-curl http://localhost:8080/health   # → "ok"
-```
-
-## 5. Register your first app
+## 4. Register an app
 
 ```sh
 curl -X POST http://localhost:8080/v1/apps \
-  -H "Content-Type: application/json" \
+  -H "X-Admin-Key: $ADMIN_API_KEY" -H "Content-Type: application/json" \
   -d '{"name": "Todo App", "owner_email": "dev@example.com"}'
 ```
 
-Save the returned `app_id` and `app_secret` — the secret is shown **only once**.
-You can now start calling the auth endpoints with the `X-App-Id` and
-`X-App-Secret` headers. See the [API Reference](api-reference.md).
+Keep the `app_secret` from the answer: it is not shown again. If it gets lost,
+`POST /v1/apps/{id}/rotate-secret` makes a new one.
 
-## Next steps
+## 5. Try it
 
-- [Integration Guide](integration-guide.md) — wire your client app to AuthForge
-- [API Reference](api-reference.md) — every endpoint, request and response
-- [Configuration](configuration.md) — all environment variables
-- [Architecture](architecture.md) — how the codebase is organized
+```sh
+curl -X POST http://localhost:8080/v1/auth/signup \
+  -H "X-App-Id: $APP_ID" -H "X-App-Secret: $APP_SECRET" -H "Content-Type: application/json" \
+  -d '{"email": "ana@example.com", "password": "tall ships sail west"}'
+```
+
+The log now shows a link to confirm the address. Open it and press the button.
+
+## Next
+
+- [Integration guide](integration-guide.md): connect a real app
+- [Configuration](configuration.md): settings, and what to check before going live
