@@ -156,7 +156,7 @@ pub async fn refresh(
         return Err(AppError::Unauthorized("This session has ended."));
     }
     if refused.used {
-        tracing::warn!(target: "audit", event = "refresh_token_reused", %app_id, user_id = %refused.user_id);
+        tracing::warn!(target: "authforge::audit", event = "refresh_token_reused", %app_id, user_id = %refused.user_id);
         match refused.session_id {
             Some(id) => end(&state.db, id).await?,
             None => end_all(&mut *state.db.acquire().await?, refused.user_id, None).await?,

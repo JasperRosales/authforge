@@ -6,7 +6,7 @@ nothing is kept in memory that another instance would need, so you can run sever
 ```
  app server ──▶ router ──▶ extractors ──▶ handlers ──▶ PostgreSQL
                 id, log,   who is it?     sessions,
-                limits                    limits, tokens ──▶ email provider
+                limits                    limits, tokens ──▶ mail server
 ```
 
 ## Modules

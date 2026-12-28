@@ -19,15 +19,17 @@ If something is missing or wrong, the server lists every problem and doesn't sta
 
 ## Email
 
-Set **one** provider, and the sender. Without either, no email is sent: addresses can't be
+Set the mail server and the sender. Without them no email is sent: addresses can't be
 verified, and forgotten passwords can't be reset.
 
 | Variable          | Description |
 |-------------------|-------------|
+| `SMTP_URL`        | Your mail server: `smtps://user:password@host` or `smtp://user:password@host:587?tls=required`. Escape special characters in the password (`@` is `%40`). |
 | `EMAIL_FROM`      | The sender, such as `My App <no-reply@example.com>`. |
-| `RESEND_API_KEY`  | Sends through [Resend](https://resend.com) over HTTPS. Choose this where outgoing mail ports are blocked, as many free hosting plans do. |
-| `SMTP_URL`        | Sends through any mail server: `smtps://user:password@host` or `smtp://user:password@host:587?tls=required`. Escape special characters in the password (`@` is `%40`). |
-| `EMAIL_LOG_LINKS` | `true` writes the links to the log when no provider is set. Development only: anyone who reads such a link can take over the account. |
+| `EMAIL_LOG_LINKS` | `true` writes the links to the log when no mail server is set. Development only: anyone who reads such a link can take over the account. |
+
+Hosting platforms, free plans above all, may block the usual mail ports 25, 465 and 587. Many
+mail services also listen on 2525: `smtp://user:password@host:2525?tls=required`.
 
 Messages are tried up to four times within a minute. They wait in memory, so a crash loses
 those still waiting; users can ask for another.
@@ -43,7 +45,7 @@ those still waiting; users can ask for another.
 | `REFRESH_TOKEN_TTL_DAYS`   | `30`        | How long a user can stay away before having to sign in again, 1–365. |
 | `PASSWORD_MIN_LENGTH`      | `8`         | 8–64. Easily guessed passwords are refused at any length. |
 | `DATABASE_MAX_CONNECTIONS` | `10`        | Per instance. |
-| `RUST_LOG`                 | `info,sqlx=warn` | [Log filter](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html). Keep `audit=info` for the audit trail. |
+| `RUST_LOG`                 | `info,sqlx=warn` | [Log filter](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html). Below `authforge=info`, the audit trail is lost. |
 | `LOG_FORMAT`               | –           | `json` for one JSON object per line. |
 
 ## Before going live
@@ -53,7 +55,7 @@ those still waiting; users can ask for another.
 - [ ] The service is only reachable over **HTTPS**, through your platform or a reverse proxy.
       AuthForge itself speaks plain HTTP.
 - [ ] `APP_BASE_URL` is that HTTPS address.
-- [ ] An email provider is set, `EMAIL_LOG_LINKS` isn't, and a test signup got its email.
+- [ ] A mail server is set, `EMAIL_LOG_LINKS` isn't, and a test signup got its email.
 - [ ] The database has backups. It holds everything there is to lose.
 - [ ] The platform checks `/health`. Use `/ready` to also check the database; a frequent
       check keeps a serverless database such as Neon from going to sleep.

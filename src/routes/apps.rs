@@ -62,7 +62,7 @@ pub async fn register(
     .bind(check_url("reset_url", body.reset_url)?)
     .fetch_one(&state.db)
     .await?;
-    tracing::info!(target: "audit", event = "app_registered", app_id = %app.id);
+    tracing::info!(target: "authforge::audit", event = "app_registered", app_id = %app.id);
     Ok((
         StatusCode::CREATED,
         Json(AppSecret {
@@ -126,7 +126,7 @@ pub async fn update(
     .fetch_optional(&state.db)
     .await?;
     let app = app.ok_or(AppError::NotFound("App"))?;
-    tracing::info!(target: "audit", event = "app_updated", app_id = %app.id);
+    tracing::info!(target: "authforge::audit", event = "app_updated", app_id = %app.id);
     Ok(Json(app.into()))
 }
 
@@ -145,7 +145,7 @@ pub async fn delete(
     if done.rows_affected() == 0 {
         return Err(AppError::NotFound("App"));
     }
-    tracing::warn!(target: "audit", event = "app_deleted", app_id = %id);
+    tracing::warn!(target: "authforge::audit", event = "app_deleted", app_id = %id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -199,7 +199,7 @@ async fn rotate(
     .fetch_optional(&state.db)
     .await?;
     let app = app.ok_or(AppError::NotFound("App"))?;
-    tracing::info!(target: "audit", event = "app_secret_rotated", app_id = %app.id, grace_minutes = grace);
+    tracing::info!(target: "authforge::audit", event = "app_secret_rotated", app_id = %app.id, grace_minutes = grace);
     Ok(Json(AppSecret {
         app_id: app.id,
         name: app.name,
@@ -213,6 +213,6 @@ pub async fn rotate_signing_key(
     _: Admin,
 ) -> AppResult<Json<serde_json::Value>> {
     let kid = state.keys.rotate().await?;
-    tracing::info!(target: "audit", event = "signing_key_rotated", kid);
+    tracing::info!(target: "authforge::audit", event = "signing_key_rotated", kid);
     Ok(Json(serde_json::json!({ "kid": kid })))
 }

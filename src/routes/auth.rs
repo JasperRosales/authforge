@@ -38,7 +38,7 @@ pub async fn signup(
     let (user, response) = sessions::sign_up(&state, app.id, &email, &hash, &client)
         .await?
         .ok_or(AppError::Conflict("A user with this email already exists."))?;
-    tracing::info!(target: "audit", event = "signup", app_id = %app.id, user_id = %user.id, ip = client.ip());
+    tracing::info!(target: "authforge::audit", event = "signup", app_id = %app.id, user_id = %user.id, ip = client.ip());
 
     let state = state.clone();
     state
@@ -77,7 +77,7 @@ pub async fn login(
     let stored = user.as_ref().map(|u| u.password_hash.as_str());
     let matches = state.passwords.verify(body.password, stored).await?;
     let Some(user) = user.filter(|_| matches) else {
-        tracing::warn!(target: "audit", event = "login_failed", app_id = %app.id, ip = client.ip());
+        tracing::warn!(target: "authforge::audit", event = "login_failed", app_id = %app.id, ip = client.ip());
         return Err(AppError::InvalidCredentials);
     };
     // Only someone who knows the password learns that the account is disabled.
@@ -86,7 +86,7 @@ pub async fn login(
     }
     let response = sessions::start(&state, &user, &client).await?;
     limits::LOGIN.clear(&state.db, &[&app_id, &email]).await?;
-    tracing::info!(target: "audit", event = "login", app_id = %app.id, user_id = %user.id, ip = client.ip());
+    tracing::info!(target: "authforge::audit", event = "login", app_id = %app.id, user_id = %user.id, ip = client.ip());
     Ok(Json(response))
 }
 
@@ -123,6 +123,6 @@ pub async fn logout_all(
     me: AuthedUser,
 ) -> AppResult<Json<serde_json::Value>> {
     sessions::end_all(&mut *state.db.acquire().await?, me.user.id, None).await?;
-    tracing::info!(target: "audit", event = "logout_all", app_id = %me.user.app_id, user_id = %me.user.id);
+    tracing::info!(target: "authforge::audit", event = "logout_all", app_id = %me.user.app_id, user_id = %me.user.id);
     Ok(Json(serde_json::json!({ "logged_out": true })))
 }

@@ -23,8 +23,8 @@ email verification and password reset.
 - **Refresh tokens that work once.** Using a copied one ends the session, even when both
   copies arrive at the same moment.
 - **Signing out that works at once**, for one device or all of them.
-- **Real emails** over SMTP or [Resend](https://resend.com), with ready-made pages for the
-  links, or your own.
+- **Real emails** through your own mail server, with ready-made pages for the links, or
+  pages of your own.
 - **Limits on guessing** passwords, shared by all instances.
 - **User management** for your backend: find, disable and delete users.
 - **Made for production:** structured logs with an audit trail, health and readiness

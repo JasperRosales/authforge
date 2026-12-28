@@ -39,7 +39,7 @@ pub async fn delete_me(
         .bind(me.user.id)
         .execute(&state.db)
         .await?;
-    tracing::info!(target: "audit", event = "account_deleted", app_id = %me.user.app_id, user_id = %me.user.id);
+    tracing::info!(target: "authforge::audit", event = "account_deleted", app_id = %me.user.app_id, user_id = %me.user.id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -114,7 +114,7 @@ pub async fn change_password(
     sessions::end_all(&mut tx, me.user.id, Some(me.session_id)).await?;
     tx.commit().await?;
 
-    tracing::info!(target: "audit", event = "password_changed", app_id = %me.user.app_id, user_id = %me.user.id);
+    tracing::info!(target: "authforge::audit", event = "password_changed", app_id = %me.user.app_id, user_id = %me.user.id);
     notify_password_changed(&state, &me.user).await;
     Ok(Json(serde_json::json!({ "changed": true })))
 }
@@ -238,7 +238,7 @@ pub async fn forgot_password(
                 .await;
         match user {
             Ok(Some(user)) => {
-                tracing::info!(target: "audit", event = "password_reset_requested", app_id = %app.id, user_id = %user.id);
+                tracing::info!(target: "authforge::audit", event = "password_reset_requested", app_id = %app.id, user_id = %user.id);
                 let base =
                     app.reset_url.clone().unwrap_or_else(|| format!("{}/reset-password", state.config.app_base_url));
                 send_link(&state, &user, RESET, Duration::hours(1), &base, |link| {
@@ -300,7 +300,7 @@ pub async fn verify(state: &AppState, token: &str) -> AppResult<()> {
     .fetch_optional(&state.db)
     .await?;
     let (user_id, app_id) = done.ok_or(BAD_LINK)?;
-    tracing::info!(target: "audit", event = "email_verified", %app_id, %user_id);
+    tracing::info!(target: "authforge::audit", event = "email_verified", %app_id, %user_id);
     Ok(())
 }
 
@@ -350,7 +350,7 @@ pub async fn reset(state: &AppState, token: &str, new_password: String) -> AppRe
     limits::LOGIN
         .clear(&state.db, &[&user.app_id.to_string(), &user.email])
         .await?;
-    tracing::info!(target: "audit", event = "password_reset", app_id = %user.app_id, user_id = %user.id);
+    tracing::info!(target: "authforge::audit", event = "password_reset", app_id = %user.app_id, user_id = %user.id);
     notify_password_changed(state, &user).await;
     Ok(())
 }

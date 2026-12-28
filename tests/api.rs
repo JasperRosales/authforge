@@ -10,13 +10,13 @@ use authforge::config::{Config, EmailConfig};
 use authforge::router::build_router;
 use authforge::state::{purge, AppState};
 use axum::body::Body;
-use axum::extract::State;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
-use axum::routing::post;
-use axum::{Json, Router};
+use axum::Router;
 use futures_util::future::join_all;
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufStream};
+use tokio::net::{TcpListener, TcpStream};
 use tower::ServiceExt;
 
 const ADMIN: &str = "test-admin-key-0123456789abcdef0123";
@@ -24,42 +24,73 @@ const SECRET: &str = "test-jwt-secret-0123456789abcdef0123";
 const PASSWORD: &str = "tall ships sail west";
 const NEW_PASSWORD: &str = "seven green lanterns";
 
-/// Stands in for the email provider and keeps what it was sent.
+/// Stands in for the mail server and keeps what it was sent.
 #[derive(Clone, Default)]
 struct Mailbox {
     emails: Arc<Mutex<Vec<Value>>>,
-    keys: Arc<Mutex<Vec<String>>>,
-    /// Answers with an error this many times first.
+    ids: Arc<Mutex<Vec<String>>>,
+    /// Turns this many messages away first.
     failures: Arc<Mutex<u32>>,
 }
 
 impl Mailbox {
+    /// Returns the address for SMTP_URL.
     async fn start(&self) -> String {
-        async fn receive(
-            State(mail): State<Mailbox>,
-            headers: HeaderMap,
-            Json(email): Json<Value>,
-        ) -> StatusCode {
-            assert_eq!(headers[header::AUTHORIZATION], "Bearer re_test");
-            mail.keys
-                .lock()
-                .unwrap()
-                .push(headers["idempotency-key"].to_str().unwrap().into());
-            let mut failures = mail.failures.lock().unwrap();
-            if *failures > 0 {
-                *failures -= 1;
-                return StatusCode::BAD_GATEWAY;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("smtp://{}", listener.local_addr().unwrap());
+        let mail = self.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(mail.clone().talk(stream));
             }
-            mail.emails.lock().unwrap().push(email);
-            StatusCode::OK
-        }
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/emails", listener.local_addr().unwrap());
-        let app = Router::new()
-            .route("/emails", post(receive))
-            .with_state(self.clone());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        });
         url
+    }
+
+    /// As much SMTP as it takes to receive a message.
+    async fn talk(self, stream: TcpStream) -> std::io::Result<()> {
+        let mut stream = BufStream::new(stream);
+        let mut answer = "220 test".to_string();
+        loop {
+            stream.write_all(format!("{answer}\r\n").as_bytes()).await?;
+            stream.flush().await?;
+            let mut line = String::new();
+            if stream.read_line(&mut line).await? == 0 {
+                return Ok(());
+            }
+            answer = "250 ok".into();
+            if line.trim() == "DATA" {
+                stream.write_all(b"354 go\r\n").await?;
+                stream.flush().await?;
+                let mut message = Vec::new();
+                while !message.ends_with(b"\r\n.\r\n") {
+                    stream.read_until(b'\n', &mut message).await?;
+                }
+                if !self.receive(&message[..message.len() - 3]) {
+                    answer = "451 try again later".into();
+                }
+            }
+        }
+    }
+
+    fn receive(&self, raw: &[u8]) -> bool {
+        let email = mail_parser::MessageParser::default().parse(raw).unwrap();
+        let id = email.message_id().unwrap().to_string();
+        assert!(id.ends_with("@example.com"));
+        self.ids.lock().unwrap().push(id);
+        let mut failures = self.failures.lock().unwrap();
+        if *failures > 0 {
+            *failures -= 1;
+            return false;
+        }
+        let address = |a: Option<&mail_parser::Address>| {
+            a.and_then(|a| a.first()?.address()).unwrap().to_string()
+        };
+        self.emails.lock().unwrap().push(json!({
+            "from": address(email.from()), "to": address(email.to()), "subject": email.subject(),
+            "text": email.body_text(0), "html": email.body_html(0),
+        }));
+        true
     }
 
     /// Takes out the first email with this in its subject.
@@ -212,18 +243,9 @@ fn config(email: EmailConfig) -> Config {
 impl Api {
     async fn new(db: PgPool) -> Self {
         let mail = Mailbox::default();
-        let api_url = mail.start().await;
+        let url = mail.start().await;
         let from = "Auth <no-reply@example.com>".to_string();
-        Self::with(
-            db,
-            config(EmailConfig::Resend {
-                api_key: "re_test".into(),
-                api_url,
-                from,
-            }),
-            mail,
-        )
-        .await
+        Self::with(db, config(EmailConfig::Smtp { url, from }), mail).await
     }
 
     async fn with(db: PgPool, config: Config, mail: Mailbox) -> Self {
@@ -907,11 +929,8 @@ async fn addresses_are_verified_by_button_not_by_link(db: PgPool) {
     let ada = api.signup(&app, "ada@example.com").await;
     let email = api.mail.next("Confirm").await;
     assert_eq!(
-        (&email["to"][0], &email["from"]),
-        (
-            &json!("ada@example.com"),
-            &json!("Auth <no-reply@example.com>")
-        )
+        (&email["to"], &email["from"]),
+        (&json!("ada@example.com"), &json!("no-reply@example.com"))
     );
     assert!(email["html"].as_str().unwrap().contains("Todo &amp; Co"));
     let link = email["text"]
@@ -1013,10 +1032,7 @@ async fn a_forgotten_password_can_be_reset_once(db: PgPool) {
         .await
         .expect(200);
     assert_eq!(back["user"]["email_verified"], true);
-    assert_eq!(
-        api.mail.next("was changed").await["to"][0],
-        "ada@example.com"
-    );
+    assert_eq!(api.mail.next("was changed").await["to"], "ada@example.com");
 }
 
 #[sqlx::test]
@@ -1110,7 +1126,7 @@ async fn reset_emails_are_limited_and_retried(db: PgPool) {
     let app = api.app("Todo").await;
     api.signup(&app, "ada@example.com").await;
     api.mail.next("Confirm").await;
-    api.mail.keys.lock().unwrap().clear();
+    api.mail.ids.lock().unwrap().clear();
     *api.mail.failures.lock().unwrap() = 1;
     for email in ["ada@example.com", "nobody@example.com"] {
         for _ in 0..5 {
@@ -1121,12 +1137,12 @@ async fn reset_emails_are_limited_and_retried(db: PgPool) {
     for _ in 0..5 {
         api.mail.next("Reset").await;
     }
-    // Six deliveries for five emails: the failed one came again with the same key.
-    let mut keys = api.mail.keys.lock().unwrap().clone();
-    assert_eq!(keys.len(), 6);
-    keys.sort();
-    keys.dedup();
-    assert_eq!(keys.len(), 5);
+    // Six deliveries for five emails: the failed one came again with the same id.
+    let mut ids = api.mail.ids.lock().unwrap().clone();
+    assert_eq!(ids.len(), 6);
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 5);
 }
 
 // ---- Accounts ----

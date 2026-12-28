@@ -40,12 +40,6 @@ enum Transport {
         client: AsyncSmtpTransport<Tokio1Executor>,
         from: Mailbox,
     },
-    Resend {
-        client: reqwest::Client,
-        api_key: String,
-        api_url: String,
-        from: String,
-    },
 }
 
 #[derive(Clone)]
@@ -59,7 +53,7 @@ impl Mailer {
     pub fn new(config: &EmailConfig) -> anyhow::Result<Self> {
         let transport = match config {
             EmailConfig::Off => {
-                tracing::warn!("no email provider is set up: addresses can't be verified and passwords can't be reset");
+                tracing::warn!("no mail server is set up: addresses can't be verified and passwords can't be reset");
                 Transport::Off
             }
             EmailConfig::Log => {
@@ -75,18 +69,6 @@ impl Mailer {
                     .build(),
                 from: from.parse().context("EMAIL_FROM is not valid")?,
             },
-            EmailConfig::Resend {
-                api_key,
-                api_url,
-                from,
-            } => Transport::Resend {
-                client: reqwest::Client::builder()
-                    .timeout(Duration::from_secs(20))
-                    .build()?,
-                api_key: api_key.clone(),
-                api_url: api_url.clone(),
-                from: from.clone(),
-            },
         };
         Ok(Self {
             transport: Arc::new(transport),
@@ -99,7 +81,7 @@ impl Mailer {
         matches!(*self.transport, Transport::Off)
     }
 
-    /// Delivers in the background, trying again if the provider has a hiccup.
+    /// Delivers in the background, trying again if the mail server has a hiccup.
     pub fn send(&self, email: Email) {
         if self.is_off() {
             return;
@@ -113,12 +95,12 @@ impl Mailer {
         }
         let (transport, slots) = (self.transport.clone(), self.slots.clone());
         self.tasks.spawn(async move {
-            // Lets the provider recognise a retry, so nobody gets the email twice.
-            let id = Uuid::new_v4().to_string();
+            // The same for every attempt, so a message that arrived twice shows only once.
+            let id = Uuid::new_v4();
             for attempt in 0.. {
                 let result = {
                     let _slot = slots.acquire().await;
-                    transport.deliver(&email, &id).await
+                    transport.deliver(&email, id).await
                 };
                 match (result, RETRY_AFTER.get(attempt)) {
                     (Ok(()), _) => break,
@@ -148,7 +130,7 @@ enum Failure {
 }
 
 impl Transport {
-    async fn deliver(&self, email: &Email, id: &str) -> Result<(), Failure> {
+    async fn deliver(&self, email: &Email, id: Uuid) -> Result<(), Failure> {
         match self {
             Self::Off => Ok(()),
             Self::Log => {
@@ -158,48 +140,13 @@ impl Transport {
                 Ok(())
             }
             Self::Smtp { client, from } => {
-                let message = email.to_message(from.clone()).map_err(Failure::Permanent)?;
+                let message = email
+                    .to_message(from.clone(), id)
+                    .map_err(Failure::Permanent)?;
                 match client.send(message).await {
                     Ok(_) => Ok(()),
                     Err(e) if e.is_permanent() => Err(Failure::Permanent(e.into())),
                     Err(e) => Err(Failure::Temporary(e.into())),
-                }
-            }
-            Self::Resend {
-                client,
-                api_key,
-                api_url,
-                from,
-            } => {
-                let body = serde_json::json!({
-                    "from": from, "to": [email.to], "subject": email.subject,
-                    "text": email.text, "html": email.html,
-                });
-                let request = client
-                    .post(api_url)
-                    .bearer_auth(api_key)
-                    .header("Idempotency-Key", id)
-                    .json(&body);
-                let response = request
-                    .send()
-                    .await
-                    .map_err(|e| Failure::Temporary(e.into()))?;
-                let status = response.status();
-                if status.is_success() {
-                    return Ok(());
-                }
-                let reason: String = response
-                    .text()
-                    .await
-                    .unwrap_or_default()
-                    .chars()
-                    .take(300)
-                    .collect();
-                let error = anyhow::anyhow!("provider answered {status}: {reason}");
-                if status.is_server_error() || status.as_u16() == 429 {
-                    Err(Failure::Temporary(error))
-                } else {
-                    Err(Failure::Permanent(error))
                 }
             }
         }
@@ -207,10 +154,12 @@ impl Transport {
 }
 
 impl Email {
-    fn to_message(&self, from: Mailbox) -> anyhow::Result<Message> {
+    fn to_message(&self, from: Mailbox, id: Uuid) -> anyhow::Result<Message> {
         let to = Mailbox::new(None, self.to.parse().context("recipient address")?);
+        let id = format!("<{id}@{}>", from.email.domain());
         let body = MultiPart::alternative_plain_html(self.text.clone(), self.html.clone());
         Ok(Message::builder()
+            .message_id(Some(id))
             .from(from)
             .to(to)
             .subject(&self.subject)
@@ -293,7 +242,7 @@ pub fn link_with_token(base: &str, token: &str) -> String {
 
 /// Where an app may send its users: its own site over HTTPS, or a local one.
 pub fn check_link_url(url: &str) -> anyhow::Result<()> {
-    let parsed = reqwest::Url::parse(url).context("must be a full web address")?;
+    let parsed = url::Url::parse(url).context("must be a full web address")?;
     let local = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if parsed.scheme() != "https" && !(parsed.scheme() == "http" && local) {
         bail!("must start with https://");
@@ -316,7 +265,7 @@ mod tests {
         assert!(email.html.contains("https://x.co/?a=1&amp;token=t"));
         assert!(email.text.contains("https://x.co/?a=1&token=t"));
         assert!(email
-            .to_message("App <no-reply@x.co>".parse().unwrap())
+            .to_message("App <no-reply@x.co>".parse().unwrap(), Uuid::nil())
             .is_ok());
     }
 

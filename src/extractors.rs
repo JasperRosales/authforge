@@ -67,7 +67,7 @@ impl FromRequestParts<AppState> for Admin {
         let given = header(&parts.headers, "x-admin-key")
             .ok_or(AppError::Unauthorized("Missing X-Admin-Key header."))?;
         if !crypto::matches_hash(given, &crypto::hash_token(key)) {
-            tracing::warn!(target: "audit", event = "admin_key_rejected");
+            tracing::warn!(target: "authforge::audit", event = "admin_key_rejected");
             return Err(AppError::Unauthorized("Invalid admin key."));
         }
         Ok(Self)

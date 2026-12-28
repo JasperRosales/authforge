@@ -10,7 +10,7 @@ Apps, users, passwords and sessions are kept. Nobody has to sign in again.
 2. **Set `ADMIN_API_KEY`** if you want to register or change apps. Existing apps work
    without it.
 3. **Set up [email](configuration.md#email).** Version 0.1 wrote the links to the log. That
-   is off unless you set `EMAIL_LOG_LINKS=true`, so without a provider nobody can reset a
+   is off unless you set `EMAIL_LOG_LINKS=true`, so without a mail server nobody can reset a
    password.
 4. Wrong numbers in settings, such as `PORT=abc`, used to be ignored. Now they are errors.
 

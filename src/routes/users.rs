@@ -101,7 +101,7 @@ pub async fn update(
         sessions::end_all(&mut tx, user.id, None).await?;
     }
     tx.commit().await?;
-    tracing::info!(target: "audit", event = "user_updated", app_id = %app.id, user_id = %id, disabled = body.disabled);
+    tracing::info!(target: "authforge::audit", event = "user_updated", app_id = %app.id, user_id = %id, disabled = body.disabled);
     Ok(Json((&user).into()))
 }
 
@@ -119,6 +119,6 @@ pub async fn delete(
     if done.rows_affected() == 0 {
         return Err(AppError::NotFound("User"));
     }
-    tracing::info!(target: "audit", event = "user_deleted", app_id = %app.id, user_id = %id);
+    tracing::info!(target: "authforge::audit", event = "user_deleted", app_id = %app.id, user_id = %id);
     Ok(StatusCode::NO_CONTENT)
 }

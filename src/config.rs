@@ -33,14 +33,8 @@ pub enum EmailConfig {
         url: String,
         from: String,
     },
-    Resend {
-        api_key: String,
-        api_url: String,
-        from: String,
-    },
 }
 
-pub const RESEND_API_URL: &str = "https://api.resend.com/emails";
 const MIN_SECRET_LEN: usize = 32;
 
 impl Config {
@@ -148,49 +142,29 @@ impl<F: Fn(&str) -> Option<String>> Reader<F> {
     }
 
     fn email(&mut self) -> EmailConfig {
-        let (smtp, resend) = (self.text("SMTP_URL"), self.text("RESEND_API_KEY"));
-        let log = self
-            .text("EMAIL_LOG_LINKS")
-            .is_some_and(|v| v == "true" || v == "1");
-        if smtp.is_none() && resend.is_none() {
-            return if log {
-                EmailConfig::Log
-            } else {
-                EmailConfig::Off
+        let Some(url) = self.text("SMTP_URL") else {
+            return match self.text("EMAIL_LOG_LINKS").as_deref() {
+                Some("true" | "1") => EmailConfig::Log,
+                _ => EmailConfig::Off,
             };
-        }
-        if smtp.is_some() && resend.is_some() {
+        };
+        // Anything but a local test server gets the password and the links over TLS.
+        let host = url.rsplit('@').next().unwrap_or(&url);
+        let host = host.trim_start_matches("smtp://");
+        let local = ["localhost", "127.0.0.1", "[::1]"].iter().any(|name| {
+            host.strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/', '?']))
+        });
+        if url.starts_with("smtp://") && !local && !url.contains("tls=required") {
             self.problems
-                .push("set SMTP_URL or RESEND_API_KEY, not both".into());
+                .push("SMTP_URL must use TLS: start it with smtps://, or add ?tls=required".into());
         }
         let from = self.required("EMAIL_FROM");
         if !from.is_empty() && from.parse::<lettre::message::Mailbox>().is_err() {
             self.problems
                 .push("EMAIL_FROM must look like: My App <no-reply@example.com>".into());
         }
-        if let Some(url) = smtp {
-            // Anything but a local test server gets the password and the links over TLS.
-            let local = ["localhost", "127.0.0.1", "[::1]"].iter().any(|h| {
-                let host = url
-                    .rsplit('@')
-                    .next()
-                    .unwrap_or(&url)
-                    .trim_start_matches("smtp://");
-                host.strip_prefix(h)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/', '?']))
-            });
-            if url.starts_with("smtp://") && !local && !url.contains("tls=required") {
-                self.problems.push(
-                    "SMTP_URL must use TLS: start it with smtps://, or add ?tls=required".into(),
-                );
-            }
-            return EmailConfig::Smtp { url, from };
-        }
-        EmailConfig::Resend {
-            api_key: resend.unwrap_or_default(),
-            api_url: RESEND_API_URL.into(),
-            from,
-        }
+        EmailConfig::Smtp { url, from }
     }
 }
 
@@ -241,7 +215,9 @@ mod tests {
 
     #[test]
     fn email_needs_a_sender_and_tls() {
-        assert!(problem(&[("RESEND_API_KEY", "re_1")]).contains("EMAIL_FROM is required"));
+        let local = ("SMTP_URL", "smtp://localhost:1025");
+        assert!(problem(&[local]).contains("EMAIL_FROM is required"));
+        assert!(problem(&[local, ("EMAIL_FROM", "me")]).contains("must look like"));
         let from = ("EMAIL_FROM", "App <no-reply@example.com>");
         assert!(problem(&[from, ("SMTP_URL", "smtp://u:p@mail.example.com:587")]).contains("TLS"));
         assert!(problem(&[from, ("SMTP_URL", "smtp://localhost.evil.com:25")]).contains("TLS"));
@@ -251,6 +227,6 @@ mod tests {
         ])
         .is_ok());
         assert!(load(&[from, ("SMTP_URL", "smtps://u:p@mail.example.com")]).is_ok());
-        assert!(load(&[from, ("SMTP_URL", "smtp://localhost:1025")]).is_ok());
+        assert!(load(&[from, local]).is_ok());
     }
 }

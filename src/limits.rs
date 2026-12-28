@@ -55,7 +55,7 @@ impl Limit {
         .fetch_one(db)
         .await?;
         if count > self.max {
-            tracing::warn!(target: "audit", event = "rate_limited", limit = self.name);
+            tracing::warn!(target: "authforge::audit", event = "rate_limited", limit = self.name);
             return Err(AppError::RateLimited(seconds.max(1) as u64));
         }
         Ok(())

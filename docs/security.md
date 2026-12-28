@@ -66,7 +66,7 @@ signing key, and tokens signed with the old one stop working.
 
 - Links, tokens and passwords are never logged, unless `EMAIL_LOG_LINKS` is on.
 - Errors inside are logged in full and reported as `internal_error`.
-- The log has an audit trail under the target `audit`: `login`, `login_failed`, `signup`,
+- The log has an audit trail under the target `authforge::audit`: `login`, `login_failed`, `signup`,
   `password_changed`, `password_reset`, `refresh_token_reused`, `rate_limited`,
   `app_secret_rotated` and others, with app, user and address where known.
 - Requests have limits for size (32 KB) and time (30 seconds). Password hashing never uses
